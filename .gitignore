@@ -1,0 +1,51 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# macOS
+.DS_Store
+
+# Swift Package Manager
+swift_app/.build/
+.swiftpm/
+
+# Local build and release artifacts
+build/
+dist/
+release/
+*.dmg
+*.app
+*.app/
+
+# Local runtime data
+data/library/
+data/logs/
+data/outputs/
+data/temp/
+data/settings.json
+data/settings.broken*.json
+temp/
+
+# Local automation/debug state
+.parlia/
+
+# IDE/editor local state
+.vscode/
+.idea/
+
+# Local backups
+TomoKoreMod_BACKUP*/
+*_BACKUP*/
+
+# Binary/native build outputs
+*.dll
+*.pyd
+*.so
+*.dylib
