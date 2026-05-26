@@ -23,6 +23,7 @@ final class TomoKoreModAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         LaunchLog.recordLaunchStart()
         LaunchLog.append("applicationDidFinishLaunching")
+        AppSettings.shared.applyAppearance()
         configureMenu()
         createMainWindowIfNeeded()
         NSApp.activate(ignoringOtherApps: true)

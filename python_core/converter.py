@@ -5,6 +5,13 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
 from .dds_tools import make_temp_dds_from_bytes, safe_output_path, validate_file_size, data_dir, ensure_data_dirs
+from .image_processing import (
+    GAME_ALPHA_METHOD,
+    GAME_ALPHA_THRESHOLD,
+    load_image_rgba,
+    prepare_game_rgba,
+    validate_square_and_min_size,
+)
 from .swizzle_tools import (
     CANVAS_RAW_SIZE,
     CANVAS_SIZE,
@@ -25,10 +32,15 @@ MODE_PNG_TO_RAW_PAIR = "png_to_raw_pair"
 MODE_PNG_TO_COMPRESSED_PAIR = "png_to_compressed_pair"
 
 MODE_LABELS = {
-    "Texture/Canvas to PNG": MODE_TEXTURE_TO_PNG,
-    "Image to Raw Canvas + UgcTex": MODE_PNG_TO_RAW_PAIR,
-    "Image to Compressed Canvas.zs + UgcTex.zs": MODE_PNG_TO_COMPRESSED_PAIR,
+    "Texture/Canvas to Image": MODE_TEXTURE_TO_PNG,
+    "Image to Uncompressed Texture/Canvas": MODE_PNG_TO_RAW_PAIR,
+    "Image to Compressed Texture/Canvas": MODE_PNG_TO_COMPRESSED_PAIR,
 }
+
+EDGE_BLEED_ITERATIONS = 8
+EDGE_ALPHA_THRESHOLD = 8
+EDGE_CLEANUP_MESSAGE = f"Applied game binary alpha conversion using {GAME_ALPHA_METHOD} mask cleanup."
+DXT_EDGE_CLEANUP_MESSAGE = "DDS/DXT output uses binary alpha from the cleaned game RGBA."
 
 
 def _load_pillow():
@@ -42,7 +54,13 @@ def _load_pillow():
 
 
 def _gamma_edit(image, gamma: float = 0.4545):
-    return image.point(lambda value: ((value / 255) ** gamma) * 255)
+    edit = lambda value: ((value / 255) ** gamma) * 255
+    if image.mode == "RGBA":
+        alpha = image.getchannel("A")
+        rgb = image.convert("RGB").point(edit)
+        rgb.putalpha(alpha)
+        return rgb
+    return image.point(edit)
 
 
 def _resize_filter():
@@ -101,8 +119,8 @@ def _encode_dxt1(image) -> bytes:
                 for y in range(4)
                 for x in range(4)
             ]
-            has_alpha = any(pixel[3] < 128 for pixel in block)
-            opaque = [pixel[:3] for pixel in block if pixel[3] >= 128] or [(0, 0, 0)]
+            has_alpha = any(pixel[3] < EDGE_ALPHA_THRESHOLD for pixel in block)
+            opaque = [pixel[:3] for pixel in block if pixel[3] >= EDGE_ALPHA_THRESHOLD] or [(0, 0, 0)]
             low = min(opaque, key=lambda color: color[0] * 30 + color[1] * 59 + color[2] * 11)
             high = max(opaque, key=lambda color: color[0] * 30 + color[1] * 59 + color[2] * 11)
             low565 = _pack_rgb565(*low)
@@ -116,7 +134,7 @@ def _encode_dxt1(image) -> bytes:
             palette = _dxt1_palette(color0, color1)
             indices = 0
             for index, pixel in enumerate(block):
-                if has_alpha and pixel[3] < 128:
+                if has_alpha and pixel[3] < EDGE_ALPHA_THRESHOLD:
                     palette_index = 3
                 else:
                     rgb = pixel[:3]
@@ -138,8 +156,7 @@ def load_input_image_as_rgba(input_path: Path):
     Image, UnidentifiedImageError = _load_pillow()
     try:
         with Image.open(input_path) as src:
-            img = src.convert("RGBA")
-            return img
+            return load_image_rgba(input_path)
     except UnidentifiedImageError as exc:
         raise RuntimeError(
             f"Could not open image file. Pillow may not support this format: {input_path}"
@@ -155,29 +172,36 @@ def validate_square_image(input_path: Path) -> tuple[int, int]:
     try:
         with Image.open(input_path) as source:
             width, height = source.size
+            validate_square_and_min_size(source)
     except UnidentifiedImageError:
         raise ValueError(f"Unsupported image format: {input_path}")
     except OSError as exc:
         raise ValueError(f"Unsupported image format: {input_path}: {exc}") from exc
 
-    if width != height:
-        raise ValueError(
-            f"Image must be square. Current size: {width}x{height}. Please crop it to a square image first."
-        )
     return width, height
+
+
+def _game_alpha_message(original_size: tuple[int, int], target_size: tuple[int, int], target_label: str) -> str:
+    if original_size == target_size:
+        return EDGE_CLEANUP_MESSAGE
+    return (
+        f"resized from {original_size[0]}x{original_size[1]} "
+        f"to {target_size[0]}x{target_size[1]} for {target_label}. {EDGE_CLEANUP_MESSAGE}"
+    )
 
 
 def _prepare_square_image(input_path: Path, target_size: tuple[int, int], target_label: str):
     original_size = validate_square_image(input_path)
     image = load_input_image_as_rgba(input_path)
-
-    message = "Conversion complete."
-    if original_size != target_size:
-        image = image.resize(target_size, _resize_filter())
-        message = (
-            f"Resized square image from {original_size[0]}x{original_size[1]} "
-            f"to {target_size[0]}x{target_size[1]} for {target_label}."
-        )
+    if target_size not in {CANVAS_SIZE, UGCTEX_SIZE}:
+        raise ValueError(f"Unsupported target size for image preparation: {target_size}")
+    image = prepare_game_rgba(
+        image,
+        target_size,
+        alpha_method=GAME_ALPHA_METHOD,
+        threshold=GAME_ALPHA_THRESHOLD,
+    )
+    message = _game_alpha_message(original_size, target_size, target_label)
     return image, message
 
 
@@ -264,9 +288,6 @@ def png_to_ugctex(input_path: Path, output_path: Path) -> str:
 
     image, _ = _prepare_square_image(input_path, UGCTEX_SIZE, "UgcTex")
     image = _gamma_edit(image, 2.2)
-
-    alpha = image.getchannel("A")
-    image.putalpha(alpha.point(lambda value: 0 if value < 255 else 255))
 
     payload = _encode_dxt1(image)
     if len(payload) != UGCTEX_RAW_SIZE:
@@ -373,7 +394,7 @@ def convert_png_to_raw_pair(input_path: Path, output_dir: Path, output_name: Opt
                     "message": f"Unsupported for image_to_raw_pair: {ftype}",
                 }
             ]
-        validate_square_image(input_path)
+        original_size = validate_square_image(input_path)
 
         base = output_name or _input_basename(input_path)
         # canvas
@@ -382,13 +403,13 @@ def convert_png_to_raw_pair(input_path: Path, output_dir: Path, output_name: Opt
 
         try:
             png_to_canvas(input_path, canvas_path)
-            results.append(_success_entry(input_path, canvas_path, MODE_PNG_TO_RAW_PAIR, "Canvas generated.", "canvas_raw"))
+            results.append(_success_entry(input_path, canvas_path, MODE_PNG_TO_RAW_PAIR, f"Canvas generated. {_game_alpha_message(original_size, CANVAS_SIZE, 'Canvas')}", "canvas_raw"))
         except Exception as exc:
             results.append(_failure_entry(input_path, MODE_PNG_TO_RAW_PAIR, exc, "canvas_raw"))
 
         try:
             png_to_ugctex(input_path, ugctex_path)
-            results.append(_success_entry(input_path, ugctex_path, MODE_PNG_TO_RAW_PAIR, "UgcTex generated.", "ugctex_raw"))
+            results.append(_success_entry(input_path, ugctex_path, MODE_PNG_TO_RAW_PAIR, f"UgcTex generated. {_game_alpha_message(original_size, UGCTEX_SIZE, 'UgcTex')} {DXT_EDGE_CLEANUP_MESSAGE}", "ugctex_raw"))
         except Exception as exc:
             results.append(_failure_entry(input_path, MODE_PNG_TO_RAW_PAIR, exc, "ugctex_raw"))
 
@@ -415,7 +436,7 @@ def convert_png_to_compressed_pair(input_path: Path, output_dir: Path, output_na
                     "message": f"Unsupported for image_to_compressed_pair: {ftype}",
                 }
             ]
-        validate_square_image(input_path)
+        original_size = validate_square_image(input_path)
 
         base = output_name or _input_basename(input_path)
         # create raw in temp
@@ -444,8 +465,8 @@ def convert_png_to_compressed_pair(input_path: Path, output_dir: Path, output_na
             if len(dec_ugctex) != UGCTEX_RAW_SIZE:
                 raise RuntimeError(f"Decompressed ugctex size {len(dec_ugctex)} != {UGCTEX_RAW_SIZE}")
 
-            results.append(_success_entry(input_path, canvas_out, MODE_PNG_TO_COMPRESSED_PAIR, "Canvas.zs generated.", "canvas_zs"))
-            results.append(_success_entry(input_path, ugctex_out, MODE_PNG_TO_COMPRESSED_PAIR, "UgcTex.zs generated.", "ugctex_zs"))
+            results.append(_success_entry(input_path, canvas_out, MODE_PNG_TO_COMPRESSED_PAIR, f"Canvas.zs generated. {_game_alpha_message(original_size, CANVAS_SIZE, 'Canvas')}", "canvas_zs"))
+            results.append(_success_entry(input_path, ugctex_out, MODE_PNG_TO_COMPRESSED_PAIR, f"UgcTex.zs generated. {_game_alpha_message(original_size, UGCTEX_SIZE, 'UgcTex')} {DXT_EDGE_CLEANUP_MESSAGE}", "ugctex_zs"))
             return results
         finally:
             raw_canvas_tmp.unlink(missing_ok=True)

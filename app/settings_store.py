@@ -11,9 +11,29 @@ from python_core.dds_tools import data_dir, ensure_data_dirs
 
 
 SETTINGS_FILE = data_dir() / "settings.json"
-LEGACY_USER_PATH_MARKER = "/" + "Users" + "/" + "peng" + "kaiwen" + "/"
-LEGACY_RYUJINX_SAVE_MARKER = "Ryujinx" + "/bis/user/save"
-LEGACY_RYUJINX_SUPPORT_MARKER = "/" + "Library/Application Support/" + "Ryujinx"
+
+
+def _path_parts(value: str) -> tuple[str, ...]:
+    return tuple(part for part in value.replace("\\", "/").split("/") if part)
+
+
+def _contains_ordered_parts(parts: tuple[str, ...], expected: tuple[str, ...]) -> bool:
+    position = 0
+    for part in parts:
+        if part == expected[position]:
+            position += 1
+            if position == len(expected):
+                return True
+    return False
+
+
+def _looks_like_legacy_private_output_path(value: str) -> bool:
+    parts = _path_parts(value)
+    return (
+        _contains_ordered_parts(parts, ("Ryujinx", "bis", "user", "save"))
+        or _contains_ordered_parts(parts, ("Library", "Application Support", "Ryujinx"))
+        or _contains_ordered_parts(parts, ("Desktop", "TomoKoreMod"))
+    )
 
 
 def get_default_settings() -> Dict[str, object]:
@@ -26,7 +46,6 @@ def get_default_settings() -> Dict[str, object]:
         "rememberLastInputFolder": True,
         "lastInputFolder": "",
         "libraryViewMode": "grid",
-        "showAdvancedOptions": False,
         "confirmBeforeRemove": True,
         "zstdCompressionLevel": 19,
     }
@@ -73,9 +92,7 @@ def _normalize_settings(settings: Dict[str, object]) -> tuple[Dict[str, object],
         if (
             normalized.get("outputDirectory") != "DESKTOP"
             and (
-                LEGACY_USER_PATH_MARKER in output_text
-                or LEGACY_RYUJINX_SAVE_MARKER in output_text
-                or LEGACY_RYUJINX_SUPPORT_MARKER in output_text
+                _looks_like_legacy_private_output_path(output_text)
                 or output_text == old_default
             )
         ):

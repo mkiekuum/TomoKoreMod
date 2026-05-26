@@ -1,27 +1,39 @@
-# TomoKoreMod
-
 <img src="assets/app_icon/TomoKoreModLogo.png" width="96" alt="TomoKoreMod logo">
 
-TomoKoreMod is a macOS texture conversion tool for Tomodachi Collection: New Life / Tomodachi Life-style Canvas and UgcTex files. It provides a SwiftUI desktop interface and a Python conversion backend for converting between common image files and Tomokore texture formats.
+# TomoKoreMod
 
-The app now has three conversion modes:
+TomoKoreMod is a macOS image, Canvas, and UgcTex conversion tool for Tomokore / Tomodachi Collection workflows. It provides a SwiftUI desktop interface and a Python conversion backend for converting between common image files and Tomokore texture formats.
 
-- `texture_to_png`: convert `.canvas`, `.canvas.zs`, `.ugctex`, and `.ugctex.zs` to PNG.
-- `png_to_raw_pair`: convert square image files to raw `.canvas` and `.ugctex`.
-- `png_to_compressed_pair`: convert square image files to compressed `.canvas.zs` and `.ugctex.zs`.
+## Features
+
+- Convert images to compressed texture/canvas files.
+- Convert images to uncompressed texture/canvas files.
+- Convert texture/canvas files back to images.
+- Supports PNG, JPG, JPEG, WEBP, BMP, and TIFF image inputs.
+- Supports `.canvas`, `.canvas.zs`, `.ugctex`, and `.ugctex.zs` texture inputs.
+- Includes library management for imported assets and conversion results.
+- Supports Chinese and English UI.
+- Supports light and dark themes.
+
+The app has three conversion modes:
+
+- `texture_to_png`: texture/canvas to image.
+- `png_to_raw_pair`: image to uncompressed texture/canvas.
+- `png_to_compressed_pair`: image to compressed texture/canvas.
 
 Image inputs support PNG, JPG, JPEG, WEBP, BMP, and TIFF. Texture inputs support `.canvas`, `.canvas.zs`, `.ugctex`, and `.ugctex.zs`. Image inputs must be square; non-square images are not automatically cropped. Valid square images are resized to the target texture size internally.
 
-## Download And Install
+## Use The DMG
 
 For normal use, download the DMG from GitHub Releases:
 
-1. Open `TomoKoreMod_1.0.dmg`.
-2. Drag `TomoKoreMod.app` to `Applications`.
-3. Launch `TomoKoreMod.app`.
-4. Drag images, folders, `.canvas`, `.canvas.zs`, `.ugctex`, or `.ugctex.zs` files into the app.
-5. Choose a conversion mode.
-6. Click Start Conversion.
+1. Download the DMG from GitHub Releases.
+2. Open `TomoKoreMod_1.0.dmg`.
+3. Drag `TomoKoreMod.app` to `Applications`.
+4. Launch `TomoKoreMod.app`.
+5. Drag in a square image, folder, `.canvas`, `.canvas.zs`, `.ugctex`, or `.ugctex.zs` file.
+6. Choose a conversion mode.
+7. Click Start Conversion.
 
 Defaults:
 
@@ -33,6 +45,7 @@ Defaults:
 Notes:
 
 - Images must be square for image-to-texture conversions.
+- The shortest side must be at least 256 pixels.
 - Non-square images are rejected instead of cropped.
 - The default output folder is the current user's Desktop.
 

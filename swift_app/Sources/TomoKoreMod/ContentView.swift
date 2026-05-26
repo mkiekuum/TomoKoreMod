@@ -11,7 +11,7 @@ struct ContentView: View {
 
             HStack(alignment: .top, spacing: AppSpacing.large) {
                 GlassSidebar(selection: $selection)
-                    .frame(width: 220)
+                    .frame(width: 280)
 
                 Group {
                     switch selection ?? .convert {
@@ -31,7 +31,6 @@ struct ContentView: View {
         }
         .onAppear { LaunchLog.append("SwiftUI window loaded") }
         .task {
-            await settings.load()
             viewModel.applySettings(settings)
         }
         .frame(minWidth: 980, minHeight: 680)
@@ -119,21 +118,24 @@ private struct SidebarGlassItem: View {
 
 struct ConvertView: View {
     @ObservedObject var viewModel: ConversionViewModel
-    @ObservedObject private var settings = AppSettings.shared
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: AppSpacing.large) {
                 headerCard
-                importCard
+                importAndQueueCard
                 conversionSettingsCard
                 actionCard
-                queueCard
             }
             .padding(.trailing, AppSpacing.small)
             .frame(maxWidth: 1180, alignment: .leading)
         }
         .scrollIndicators(.visible)
+        .alert(Localization.t("Detection Repair"), isPresented: $viewModel.showRepairResult) {
+            Button(Localization.t("OK"), role: .cancel) { }
+        } message: {
+            Text(viewModel.repairResultMessage)
+        }
     }
 
     private var headerCard: some View {
@@ -164,111 +166,94 @@ struct ConvertView: View {
         }
     }
 
-    private var importCard: some View {
-        GlassCard(title: Localization.t("Import"), systemImage: "tray.and.arrow.down", tint: .blue) {
-            DropZoneView(viewModel: viewModel)
+    private var importAndQueueCard: some View {
+        GlassCard(title: Localization.t("Import & Queue"), systemImage: "tray.and.arrow.down", tint: .blue) {
+            VStack(alignment: .leading, spacing: AppSpacing.large) {
+                DropZoneView(viewModel: viewModel)
+                Divider()
+                queueSection
+            }
         }
     }
 
     private var conversionSettingsCard: some View {
         GlassCard(title: Localization.t("Conversion Settings"), systemImage: "slider.horizontal.3", tint: .indigo) {
-            VStack(alignment: .leading, spacing: AppSpacing.large) {
-                HStack(alignment: .top, spacing: AppSpacing.xlarge) {
-                    VStack(alignment: .leading, spacing: AppSpacing.small) {
-                        FieldLabel(Localization.t("Conversion Mode"))
-                        Picker(Localization.t("Conversion Mode"), selection: $viewModel.selectedMode) {
-                            ForEach(ConversionMode.allCases) { mode in
-                                Text(Localization.t(mode.rawValue)).tag(mode)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .frame(maxWidth: 420, alignment: .leading)
-
-                        VStack(alignment: .leading, spacing: AppSpacing.xsmall) {
-                            FieldLabel(Localization.t("Output Folder"))
-                            HStack(spacing: AppSpacing.small) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(outputDirectoryTitle)
-                                        .font(.callout.weight(.semibold))
-                                        .lineLimit(1)
-                                    Text(outputDirectoryDetail)
-                                        .font(.caption.monospaced())
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                }
-                                .frame(maxWidth: 360, alignment: .leading)
-                                .help(viewModel.outputDirectory.path)
-                                IconGlassButton(systemImage: "folder", help: Localization.t("Choose Folder")) {
-                                    viewModel.chooseOutputDirectory()
-                                }
-                                IconGlassButton(systemImage: "arrow.up.right.square", help: Localization.t("Reveal Output Folder")) {
-                                    viewModel.revealOutputFolder()
-                                }
-                            }
+            HStack(alignment: .top, spacing: AppSpacing.xlarge) {
+                VStack(alignment: .leading, spacing: AppSpacing.small) {
+                    FieldLabel(Localization.t("Conversion Mode"))
+                    Picker(Localization.t("Conversion Mode"), selection: $viewModel.selectedMode) {
+                        ForEach(ConversionMode.allCases) { mode in
+                            Text(Localization.t(mode.rawValue)).tag(mode)
                         }
                     }
-
-                    VStack(alignment: .leading, spacing: AppSpacing.medium) {
-                        VStack(alignment: .leading, spacing: AppSpacing.small) {
-                            FieldLabel(Localization.t("Output Base Name"))
-                            TextField(Localization.t("Optional"), text: $viewModel.outputBaseName)
-                                .textFieldStyle(.roundedBorder)
-                                .frame(maxWidth: 320)
-                        }
-
-                        Toggle(isOn: Binding(get: {
-                            viewModel.autoImportOutputs
-                        }, set: { newValue in
-                            viewModel.autoImportOutputs = newValue
-                            settings.autoImportOutputsToLibrary = newValue
-                        })) {
-                            Text(Localization.t("Automatically import outputs to Library"))
-                        }
-                    }
-                    .frame(minWidth: 260, maxWidth: 340, alignment: .leading)
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: 420, alignment: .leading)
                 }
+
+                VStack(alignment: .leading, spacing: AppSpacing.xsmall) {
+                    FieldLabel(Localization.t("Output Folder"))
+                    HStack(spacing: AppSpacing.small) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(outputDirectoryTitle)
+                                .font(.callout.weight(.semibold))
+                                .lineLimit(1)
+                            Text(outputDirectoryDetail)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .frame(maxWidth: 460, alignment: .leading)
+                        .help(viewModel.outputDirectory.path)
+                        IconGlassButton(systemImage: "folder", help: Localization.t("Choose Folder")) {
+                            viewModel.chooseOutputDirectory()
+                        }
+                        IconGlassButton(systemImage: "arrow.up.right.square", help: Localization.t("Reveal Output Folder")) {
+                            viewModel.revealOutputFolder()
+                        }
+                    }
+                }
+
+                Spacer(minLength: 0)
             }
         }
     }
 
-    private var queueCard: some View {
-        GlassCard(title: Localization.t("Queue"), systemImage: "list.bullet.rectangle", tint: .purple) {
-            VStack(alignment: .leading, spacing: AppSpacing.large) {
-                HStack(spacing: AppSpacing.medium) {
-                    Label("\(Localization.t("Total files")): \(viewModel.queue.count)", systemImage: "doc.on.doc")
-                    Label("\(Localization.t("Selected files")): \(viewModel.selectedCount)", systemImage: "checkmark.circle")
-                    Spacer()
-                    IconGlassButton(systemImage: "checkmark.circle", help: Localization.t("Select All")) { viewModel.selectAll() }
-                        .disabled(viewModel.queue.isEmpty || viewModel.isRunning)
-                    IconGlassButton(systemImage: "circle", help: Localization.t("Deselect All")) { viewModel.deselectAll() }
-                        .disabled(viewModel.queue.isEmpty || viewModel.isRunning)
-                    IconGlassButton(systemImage: "minus.circle", help: Localization.t("Remove Selected")) { viewModel.removeSelected() }
-                        .disabled(viewModel.selectedCount == 0 || viewModel.isRunning)
-                    IconGlassButton(systemImage: "trash", help: Localization.t("Clear Queue"), role: .destructive) { viewModel.clearQueue() }
-                        .disabled(viewModel.queue.isEmpty || viewModel.isRunning)
-                }
-                .font(.callout)
+    private var queueSection: some View {
+        VStack(alignment: .leading, spacing: AppSpacing.large) {
+            HStack(spacing: AppSpacing.medium) {
+                Label("\(Localization.t("Total files")): \(viewModel.queue.count)", systemImage: "doc.on.doc")
+                Label("\(Localization.t("Selected files")): \(viewModel.selectedCount)", systemImage: "checkmark.circle")
+                Spacer()
+                IconGlassButton(systemImage: "checkmark.circle", help: Localization.t("Select All")) { viewModel.selectAll() }
+                    .disabled(viewModel.queue.isEmpty || viewModel.isRunning)
+                IconGlassButton(systemImage: "circle", help: Localization.t("Deselect All")) { viewModel.deselectAll() }
+                    .disabled(viewModel.queue.isEmpty || viewModel.isRunning)
+                IconGlassButton(systemImage: "minus.circle", help: Localization.t("Remove Selected")) { viewModel.removeSelected() }
+                    .disabled(viewModel.selectedCount == 0 || viewModel.isRunning)
+                IconGlassButton(systemImage: "trash", help: Localization.t("Clear Queue"), role: .destructive) { viewModel.clearQueue() }
+                    .disabled(viewModel.queue.isEmpty || viewModel.isRunning)
+            }
+            .font(.callout)
 
-                if viewModel.queue.isEmpty {
-                    EmptyGlassState(
-                        icon: "tray",
-                        title: Localization.t("No files queued"),
-                        subtitle: Localization.t("Drop or choose files to get started")
-                    )
-                    .frame(minHeight: 96)
-                } else {
-                    LazyVStack(spacing: AppSpacing.small) {
-                        ForEach(Array(viewModel.queue.enumerated()), id: \.element.id) { pair in
-                            QueueFileRow(
-                                item: pair.element,
-                                isSelected: Binding(
-                                    get: { viewModel.queue[pair.offset].isSelected },
-                                    set: { viewModel.queue[pair.offset].isSelected = $0 }
-                                ),
-                                reveal: { viewModel.reveal($0) }
-                            )
-                        }
+            if viewModel.queue.isEmpty {
+                EmptyGlassState(
+                    icon: "tray",
+                    title: Localization.t("No files queued"),
+                    subtitle: Localization.t("Drop or choose files to get started")
+                )
+                .frame(minHeight: 96)
+            } else {
+                LazyVStack(spacing: AppSpacing.small) {
+                    ForEach(Array(viewModel.queue.enumerated()), id: \.element.id) { pair in
+                        QueueFileRow(
+                            item: pair.element,
+                            isSelected: Binding(
+                                get: { viewModel.queue[pair.offset].isSelected },
+                                set: { viewModel.queue[pair.offset].isSelected = $0 }
+                            ),
+                            reveal: { viewModel.reveal($0) }
+                        )
                     }
                 }
             }
@@ -278,13 +263,29 @@ struct ConvertView: View {
     private var actionCard: some View {
         GlassCard(title: Localization.t("Conversion"), systemImage: "play.circle", tint: .green) {
             VStack(alignment: .leading, spacing: AppSpacing.medium) {
-                HStack(alignment: .center, spacing: AppSpacing.medium) {
-                    PrimaryActionButton(
-                        title: Localization.t("Start Conversion"),
-                        systemImage: "play.fill",
-                        isDisabled: viewModel.selectedCount == 0 || viewModel.isRunning
-                    ) {
-                        Task { await viewModel.startConversion() }
+                HStack(alignment: .top, spacing: AppSpacing.large) {
+                    VStack(spacing: AppSpacing.small) {
+                        PrimaryActionButton(
+                            title: Localization.t("Start Conversion"),
+                            systemImage: "play.fill",
+                            isDisabled: viewModel.selectedCount == 0 || viewModel.isRunning || viewModel.isRepairing
+                        ) {
+                            Task { await viewModel.startConversion() }
+                        }
+
+                        PrimaryActionButton(
+                            title: Localization.t("Detect Repair"),
+                            systemImage: "wrench.and.screwdriver",
+                            isDisabled: viewModel.isRunning || viewModel.isRepairing,
+                            tint: .green
+                        ) {
+                            Task { await viewModel.runDetectionRepair() }
+                        }
+
+                        if viewModel.isRepairing {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
                     }
 
                     VStack(alignment: .leading, spacing: AppSpacing.small) {

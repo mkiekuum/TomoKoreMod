@@ -14,6 +14,7 @@ __pycache__/
 
 # Swift Package Manager
 swift_app/.build/
+.build/
 .swiftpm/
 
 # Local build and release artifacts
@@ -32,6 +33,8 @@ data/temp/
 data/settings.json
 data/settings.broken*.json
 temp/
+*_smoke/
+edge_debug*/
 
 # Local automation/debug state
 .parlia/

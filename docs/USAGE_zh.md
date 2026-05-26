@@ -3,7 +3,7 @@
 ## 系统要求
 
 - macOS 13 或更高版本。
-- 首次转换图片时需要 Python 依赖：Pillow、numpy、zstandard。应用可以在设置页自动安装或修复依赖。
+- 首次转换图片时需要 Python 依赖：Pillow、numpy、zstandard。应用可以在转换页通过“检测修复”自动安装或修复依赖。
 
 ## 安装 DMG 版本
 
@@ -25,11 +25,11 @@
 
 TomoKoreMod 只保留三个清晰模式：
 
-- `texture_to_png`：将 `.canvas`、`.canvas.zs`、`.ugctex`、`.ugctex.zs` 转为 PNG。
-- `png_to_raw_pair`：将 PNG、JPEG、WEBP、BMP、TIFF 等图片转为原始 `.canvas` 和 `.ugctex`。
-- `png_to_compressed_pair`：将 PNG、JPEG、WEBP、BMP、TIFF 等图片转为压缩 `.canvas.zs` 和 `.ugctex.zs`。
+- `texture_to_png`：纹理/画布转图片。
+- `png_to_raw_pair`：图片转未压缩纹理/画布。
+- `png_to_compressed_pair`：图片转压缩纹理/画布。
 
-图片转贴图时，输入图片必须是正方形。非正方形图片不会自动裁剪，会被拒绝并显示错误。应用会按目标格式自动调整正方形图片尺寸。
+图片转贴图时，输入图片必须是正方形，最短边必须大于等于 256。非正方形图片不会自动裁剪，会被拒绝并显示错误。应用会按目标格式自动调整正方形图片尺寸。
 
 ## 从源码运行
 
@@ -60,4 +60,4 @@ bash scripts/build_release_dmg.sh
 bash scripts/clean_generated.sh
 ```
 
-该命令会清理本地虚拟环境、Swift build 缓存、运行日志、素材库副本、临时输出和调试状态，但不会删除 `release/` 中已经生成的 DMG。
+该命令会清理本地虚拟环境、Swift build 缓存、运行日志、临时输出和调试状态，但不会删除 `data/library/` 中的用户导入资源，也不会删除 `release/` 中已经生成的 DMG。

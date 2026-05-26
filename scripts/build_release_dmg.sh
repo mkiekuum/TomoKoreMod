@@ -265,12 +265,12 @@ TomoKoreMod 1.0 使用说明
 - 软件图标是 TomoKoreMod 蓝色图像处理图标。
 - 应用数据、日志、素材库和 Python 运行环境会写入：~/Library/Application Support/TomoKoreMod/
 
-如果转换提示缺少 Pillow、numpy 或 zstandard，请在设置页点击依赖安装/修复按钮。应用会在用户目录下创建独立 Python 环境，不会修改源码目录。
+如果转换提示缺少 Pillow、numpy 或 zstandard，请在转换页点击“检测修复”。应用会在用户目录下创建独立 Python 环境，不会修改源码目录。
 
 支持的转换模式：
-- 纹理转 PNG：canvas、ugctex、canvas.zs、ugctex.zs 转 PNG。
-- PNG/图片转原始对：输出 canvas 和 ugctex。
-- PNG/图片转压缩对：输出 canvas.zs 和 ugctex.zs。
+- 纹理/画布转图片。
+- 图片转未压缩纹理/画布。
+- 图片转压缩纹理/画布。
 
 系统要求：
 - macOS 13 或更高版本。

@@ -139,7 +139,7 @@ struct GlassButtonStyle: ButtonStyle {
             .foregroundStyle(prominent ? Color.white : Color.primary)
             .padding(.horizontal, prominent ? AppSpacing.large : AppSpacing.medium)
             .padding(.vertical, prominent ? AppSpacing.medium : AppSpacing.small)
-            .background(prominent ? Color.accentColor.opacity(configuration.isPressed ? 0.78 : 0.94) : AppTheme.recessed(colorScheme))
+            .background(prominent ? tint.opacity(configuration.isPressed ? 0.78 : 0.94) : AppTheme.recessed(colorScheme))
             .clipShape(RoundedRectangle(cornerRadius: AppRadius.medium, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: AppRadius.medium, style: .continuous)
@@ -240,14 +240,15 @@ struct PrimaryActionButton: View {
     let title: String
     let systemImage: String
     var isDisabled = false
+    var tint: Color = .accentColor
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
-                .frame(minWidth: 190)
+                .frame(width: 220)
         }
-        .buttonStyle(GlassButtonStyle(prominent: true))
+        .buttonStyle(GlassButtonStyle(prominent: true, tint: tint))
         .controlSize(.large)
         .disabled(isDisabled)
     }

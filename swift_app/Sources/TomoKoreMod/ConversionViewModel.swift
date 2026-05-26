@@ -7,8 +7,8 @@ final class ConversionViewModel: ObservableObject {
     @Published var queue: [QueuedFile] = []
     @Published var selectedMode: ConversionMode = .textureToPng
     @Published var outputDirectory: URL = AppSettings.shared.outputDirectory
-    @Published var outputBaseName: String = ""
     @Published var isRunning = false
+    @Published var isRepairing = false
     @Published var progress: Double = 0
     @Published var currentFileName = "Idle"
     @Published var successCount = 0
@@ -16,6 +16,8 @@ final class ConversionViewModel: ObservableObject {
     @Published var skippedMessages: [String] = []
     @Published var autoImportOutputs = false
     @Published var statusMessage = Localization.t("Ready")
+    @Published var showRepairResult = false
+    @Published var repairResultMessage = ""
 
     func applySettings(_ settings: AppSettings) {
         outputDirectory = settings.outputDirectory
@@ -66,6 +68,15 @@ final class ConversionViewModel: ObservableObject {
             outputDirectory = url
             AppLog.append("Output directory set to \(url.path)")
             AppSettings.shared.outputDirectory = url
+            Task {
+                do {
+                    try await AppSettings.shared.save()
+                    statusMessage = Localization.t("Output folder saved")
+                } catch {
+                    statusMessage = Localization.t("Output folder save failed")
+                    AppLog.append("Output directory save failed: \(error.localizedDescription)")
+                }
+            }
         }
     }
 
@@ -131,7 +142,6 @@ final class ConversionViewModel: ObservableObject {
         let selectedIndices = queue.indices.filter { queue[$0].isSelected }
         let total = selectedIndices.count
         var processedItems = 0
-        var outputSequence = 0
         for idx in selectedIndices {
             processedItems += 1
             if !isCompatible(fileType: queue[idx].fileType, mode: selectedMode) {
@@ -149,16 +159,11 @@ final class ConversionViewModel: ObservableObject {
             currentFileName = queue[idx].url.lastPathComponent
 
             do {
-                var outputName: String? = nil
-                if !outputBaseName.isEmpty {
-                    outputSequence += 1
-                    outputName = "\(outputBaseName)_\(String(format: "%03d", outputSequence))"
-                }
                 let batch = try await PythonBridge.shared.convertFile(
                     input: queue[idx].url,
                     outputDirectory: outputDirectory,
                     mode: selectedMode,
-                    outputName: outputName,
+                    outputName: nil,
                     level: AppSettings.shared.zstdCompressionLevel
                 )
                 if let outputs = batch.outputs {
@@ -214,6 +219,40 @@ final class ConversionViewModel: ObservableObject {
         isRunning = false
         statusMessage = String(format: Localization.t("Finished summary"), successCount, failureCount, skippedMessages.count)
         AppLog.append(statusMessage)
+    }
+
+    func runDetectionRepair() async {
+        guard !isRepairing else { return }
+        isRepairing = true
+        repairResultMessage = ""
+        statusMessage = Localization.t("Detecting and repairing")
+        AppLog.append("Detection repair started.")
+        defer { isRepairing = false }
+
+        do {
+            let installOutput = try await PythonBridge.shared.installOrRepairDependencies()
+            if !installOutput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                AppLog.append("Install/repair output:\n\(installOutput)")
+            }
+
+            let response = try await PythonBridge.shared.selfTest()
+            if response.ok {
+                repairResultMessage = Localization.t("Detection repair succeeded")
+                statusMessage = repairResultMessage
+                AppLog.append("Detection repair succeeded.")
+            } else {
+                let message = response.error ?? "Self-test returned ok=false."
+                repairResultMessage = Localization.t("Detection repair failed, please check logs")
+                statusMessage = repairResultMessage
+                AppLog.append("Detection repair self-test failed: \(message)")
+            }
+        } catch {
+            repairResultMessage = Localization.t("Detection repair failed, please check logs")
+            statusMessage = repairResultMessage
+            AppLog.append("Detection repair failed: \(error.localizedDescription)")
+        }
+
+        showRepairResult = true
     }
 
     private func isCompatible(fileType: FileType, mode: ConversionMode) -> Bool {

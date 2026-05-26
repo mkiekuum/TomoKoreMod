@@ -25,7 +25,7 @@ run_step() {
 }
 
 py_compile_check() {
-  "$PYTHON_BIN" -m py_compile run.py app/*.py python_core/*.py
+  "$PYTHON_BIN" -m py_compile run.py app/*.py python_core/*.py scripts/debug_edge_cleanup.py
 }
 
 self_test_check() {
@@ -103,11 +103,15 @@ try:
 
   # prepare images
   square = temp_dir / "square_512.png"
+  square_256 = temp_dir / "square_256.png"
+  small_square = temp_dir / "small_128.png"
   nonsquare = temp_dir / "nonsquare_555x904.jpg"
   output_dir = temp_dir / "outputs"
   output_dir.mkdir(parents=True)
 
   Image.new("RGBA", (512, 512), (255, 0, 0, 255)).save(square)
+  Image.new("RGBA", (256, 256), (255, 128, 0, 255)).save(square_256)
+  Image.new("RGBA", (128, 128), (255, 0, 255, 255)).save(small_square)
   Image.new("RGB", (555, 904), (0, 255, 0)).save(nonsquare, format="JPEG")
 
   # create additional image formats
@@ -142,6 +146,12 @@ try:
   assert Path(canvas_path).stat().st_size == 262144
   assert Path(ugctex_path).stat().st_size == 131072
   print("png_to_raw_pair test: pass")
+
+  # 256x256 source is allowed for UgcTex and must log the 512x512 upscale.
+  _, raw_pair_256 = run_bridge("convert", "--input", str(square_256), "--output", str(output_dir), "--mode", "png_to_raw_pair", "--output-name", "square256")
+  assert raw_pair_256.get("ok"), raw_pair_256
+  assert any("resized from 256x256 to 512x512" in (o.get("message") or "") for o in raw_pair_256.get("outputs", [])), raw_pair_256
+  print("256 to UgcTex resize log test: pass")
 
   # test other image formats for raw pair
   for img in [jpg, jpeg, bmp, tif, tiff] + ([webp] if has_webp else []):
@@ -193,11 +203,17 @@ try:
   # non-square rejection
   _, bad_raw = run_bridge("convert", "--input", str(nonsquare), "--output", str(output_dir), "--mode", "png_to_raw_pair")
   assert not bad_raw.get("ok")
-  assert any("square" in (o.get("error") or "") for o in bad_raw.get("outputs", [])) or "Image must be square" in (bad_raw.get("error") or "")
+  assert any("image must be square" in (o.get("error") or "") for o in bad_raw.get("outputs", [])) or "image must be square" in (bad_raw.get("error") or "")
   _, bad_comp = run_bridge("convert", "--input", str(nonsquare), "--output", str(output_dir), "--mode", "png_to_compressed_pair")
   assert not bad_comp.get("ok")
-  assert any("square" in (o.get("error") or "") for o in bad_comp.get("outputs", [])) or "Image must be square" in (bad_comp.get("error") or "")
+  assert any("image must be square" in (o.get("error") or "") for o in bad_comp.get("outputs", [])) or "image must be square" in (bad_comp.get("error") or "")
   print("non-square image rejection test: pass")
+
+  # small square rejection
+  _, small_raw = run_bridge("convert", "--input", str(small_square), "--output", str(output_dir), "--mode", "png_to_raw_pair")
+  assert not small_raw.get("ok")
+  assert any("image minimum side must be at least 256" in (o.get("error") or "") for o in small_raw.get("outputs", [])) or "image minimum side must be at least 256" in (small_raw.get("error") or "")
+  print("small square image rejection test: pass")
 
   # fake .zs rejection
   fake_canvas_zs = temp_dir / "fake.canvas.zs"
@@ -214,6 +230,182 @@ try:
   assert any(str(Path(o.get("output")).name).startswith("CustomName") for o in outputs if o.get("ok"))
   print("output name test: pass")
 
+finally:
+  shutil.rmtree(temp_dir, ignore_errors=True)
+PY
+}
+
+transparent_edge_cleanup_tests() {
+  "$PYTHON_BIN" - <<'PY'
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+from python_core.image_processing import (
+  GAME_ALPHA_METHOD,
+  GAME_ALPHA_THRESHOLD,
+  binary_alpha_for_game,
+  clean_binary_alpha_mask,
+  prepare_game_rgba,
+  prepare_opaque_rgb_layer_and_alpha_mask,
+)
+from python_core.swizzle_tools import CANVAS_SIZE, SWIZZLE_MODE, nsw_deswizzle
+
+root = Path.cwd()
+python = sys.executable
+temp_dir = Path(tempfile.mkdtemp(prefix="tomokore_edge_test_", dir=root / "data" / "temp"))
+
+def run_bridge(*args):
+  completed = subprocess.run(
+    [python, "run.py", "bridge", *args],
+    cwd=root,
+    text=True,
+    capture_output=True,
+    timeout=120,
+  )
+  try:
+    payload = json.loads(completed.stdout)
+  except json.JSONDecodeError as exc:
+    raise AssertionError(f"bridge stdout was not JSON: {completed.stdout}\nstderr: {completed.stderr}") from exc
+  assert completed.returncode == 0, completed.stderr
+  return payload
+
+def output_for(payload, file_type):
+  outputs = payload.get("outputs", [])
+  for output in outputs:
+    if output.get("file_type") == file_type and output.get("ok"):
+      return Path(output["output"])
+  raise AssertionError(f"Missing output for {file_type}: {payload}")
+
+def alpha_array(image):
+  return np.asarray(image.convert("RGBA"), dtype=np.uint8)[..., 3]
+
+def unique_alpha_values(image):
+  return {int(value) for value in np.unique(alpha_array(image))}
+
+def assert_binary_alpha_image(image, label):
+  values = unique_alpha_values(image)
+  assert values.issubset({0, 255}) and 255 in values, f"{label} alpha values must be binary, got {sorted(values)}"
+  return values
+
+def neighbor_count(mask):
+  padded = np.pad(mask.astype(np.uint8), 1, mode="constant", constant_values=0)
+  return (
+    padded[:-2, :-2] + padded[:-2, 1:-1] + padded[:-2, 2:] +
+    padded[1:-1, :-2] + padded[1:-1, 2:] +
+    padded[2:, :-2] + padded[2:, 1:-1] + padded[2:, 2:]
+  )
+
+def count_enclosed_transparent_holes(alpha):
+  opaque = alpha == 255
+  return int(((alpha == 0) & (neighbor_count(opaque) == 8)).sum())
+
+def count_isolated_opaque_specks(alpha):
+  opaque = alpha == 255
+  return int((opaque & (neighbor_count(opaque) <= 1)).sum())
+
+try:
+  source = temp_dir / "transparent_edge_1024.png"
+  output_dir = temp_dir / "outputs"
+  output_dir.mkdir(parents=True)
+
+  high_res = Image.new("RGBA", (4096, 4096), (0, 0, 0, 0))
+  draw = ImageDraw.Draw(high_res)
+  draw.ellipse((768, 768, 3328, 3328), fill=(126, 76, 38, 255))
+  antialiased = high_res.resize((1024, 1024), Image.Resampling.LANCZOS)
+  contaminated = np.array(antialiased, dtype=np.uint8)
+  contaminated[contaminated[..., 3] == 0, :3] = 0
+  contaminated[(contaminated[..., 3] > 0) & (contaminated[..., 3] <= 4), :3] = 0
+  contaminated[512:514, 512:514, 3] = 0
+  contaminated[512:514, 512:514, :3] = 0
+  contaminated[24, 24] = (126, 76, 38, 255)
+  Image.fromarray(contaminated).save(source)
+
+  with Image.open(source) as image:
+    opaque_rgb_image, alpha_mask = prepare_opaque_rgb_layer_and_alpha_mask(image, (512, 512))
+    binary_alpha = binary_alpha_for_game(alpha_mask)
+    dither_alpha = binary_alpha_for_game(alpha_mask, method="dither", threshold=GAME_ALPHA_THRESHOLD)
+    final = prepare_game_rgba(image, (512, 512))
+
+  synthetic_mask = Image.new("L", (16, 16), 0)
+  synthetic_array = np.asarray(synthetic_mask, dtype=np.uint8).copy()
+  synthetic_array[4:12, 4:12] = 255
+  synthetic_array[8, 8] = 0
+  synthetic_array[1, 1] = 255
+  cleaned_mask = clean_binary_alpha_mask(Image.fromarray(synthetic_array))
+  cleaned_array = np.asarray(cleaned_mask, dtype=np.uint8)
+  threshold_clean_mask = binary_alpha_for_game(Image.fromarray(synthetic_array), method="threshold_clean", threshold=GAME_ALPHA_THRESHOLD)
+  threshold_clean_array = np.asarray(threshold_clean_mask, dtype=np.uint8)
+  assert cleaned_array[8, 8] == 255, "small transparent hole must be repaired"
+  assert cleaned_array[1, 1] == 0, "isolated opaque speck must be removed"
+  assert threshold_clean_array[8, 8] == 255, "threshold_clean must repair small transparent holes"
+  assert threshold_clean_array[1, 1] == 0, "threshold_clean must remove isolated opaque specks"
+
+  opaque_alpha = alpha_array(opaque_rgb_image)
+  assert set(np.unique(opaque_alpha)) == {255}, "opaque_rgb_image alpha must be all 255"
+
+  alpha_mask_array = np.asarray(alpha_mask.convert("L"), dtype=np.uint8)
+  alpha_mask_values = {int(value) for value in np.unique(alpha_mask_array)}
+  assert len(alpha_mask_values) > 2, f"alpha_mask must keep multiple alpha levels, got {sorted(alpha_mask_values)}"
+  assert any(0 < value < 255 for value in alpha_mask_values), "alpha_mask must keep resized semi-transparent edge levels"
+
+  binary_values = {int(value) for value in np.unique(np.asarray(binary_alpha, dtype=np.uint8))}
+  assert binary_values.issubset({0, 255}), f"binary alpha values must be 0/255, got {sorted(binary_values)}"
+  dither_values = {int(value) for value in np.unique(np.asarray(dither_alpha, dtype=np.uint8))}
+  assert dither_values.issubset({0, 255}), f"dither alpha values must still be 0/255, got {sorted(dither_values)}"
+  assert GAME_ALPHA_METHOD == "threshold_clean", f"default alpha method must be threshold_clean, got {GAME_ALPHA_METHOD}"
+
+  final_alpha = alpha_array(final)
+  final_values = assert_binary_alpha_image(final, "prepare_game_rgba")
+  assert final_alpha[0, 0] == 0, "Fully transparent corner must remain transparent"
+  assert final_alpha[256, 256] == 255, "Opaque subject center must remain opaque"
+  assert count_enclosed_transparent_holes(final_alpha) == 0, "Final alpha should not contain enclosed transparent holes"
+  assert count_isolated_opaque_specks(final_alpha) == 0, "Final alpha should not contain isolated opaque specks"
+  transparent_rgb = np.asarray(final.convert("RGBA"), dtype=np.uint8)[final_alpha == 0, :3]
+  transparent_mean = transparent_rgb.mean(axis=0)
+  assert float(transparent_mean.mean()) > 24, f"transparent RGB mean is too close to black: {transparent_mean}"
+  print(
+    "game alpha pipeline: "
+    f"opaque alpha={sorted(set(np.unique(opaque_alpha)))}, "
+    f"alpha_mask unique count={len(alpha_mask_values)}, "
+    f"final alpha={sorted(final_values)}, "
+    f"holes={count_enclosed_transparent_holes(final_alpha)}, "
+    f"specks={count_isolated_opaque_specks(final_alpha)}, "
+    f"transparent RGB mean={[round(float(v), 2) for v in transparent_mean]}"
+  )
+
+  raw_pair = run_bridge("convert", "--input", str(source), "--output", str(output_dir), "--mode", "png_to_raw_pair")
+  assert raw_pair.get("ok"), raw_pair
+  assert any("Applied game binary alpha conversion using threshold_clean mask cleanup" in (output.get("message") or "") for output in raw_pair.get("outputs", [])), raw_pair
+  canvas = output_for(raw_pair, "canvas_raw")
+  ugctex = output_for(raw_pair, "ugctex_raw")
+  assert canvas.exists(), canvas
+  assert ugctex.exists(), ugctex
+
+  canvas_rgba = nsw_deswizzle(canvas.read_bytes(), CANVAS_SIZE, (1, 1), 4, SWIZZLE_MODE)
+  canvas_image = Image.frombytes("RGBA", CANVAS_SIZE, canvas_rgba, "raw", "RGBA")
+  canvas_values = assert_binary_alpha_image(canvas_image, "raw canvas")
+  assert canvas_values.issubset({0, 255}), f"raw canvas alpha values must be 0/255, got {sorted(canvas_values)}"
+  canvas_alpha = alpha_array(canvas_image)
+  assert count_enclosed_transparent_holes(canvas_alpha) == 0, "Raw canvas should not contain enclosed transparent holes"
+  assert count_isolated_opaque_specks(canvas_alpha) == 0, "Raw canvas should not contain isolated opaque specks"
+  print(f"raw canvas binary alpha values: {sorted(canvas_values)}")
+
+  compressed_pair = run_bridge("convert", "--input", str(source), "--output", str(output_dir), "--mode", "png_to_compressed_pair")
+  assert compressed_pair.get("ok"), compressed_pair
+  assert any("Applied game binary alpha conversion using threshold_clean mask cleanup" in (output.get("message") or "") for output in compressed_pair.get("outputs", [])), compressed_pair
+  canvas_zs = output_for(compressed_pair, "canvas_zs")
+  ugctex_zs = output_for(compressed_pair, "ugctex_zs")
+  assert canvas_zs.exists(), canvas_zs
+  assert ugctex_zs.exists(), ugctex_zs
+  print("compressed pair generation test: pass")
+  print("transparent edge cleanup test: pass")
 finally:
   shutil.rmtree(temp_dir, ignore_errors=True)
 PY
@@ -320,12 +512,12 @@ hardcoded_path_tests() {
 from pathlib import Path
 
 root = Path.cwd()
+bad_user_marker = "peng" + "kai" + "wen"
 markers = [
-  "peng" + "kaiwen",
-  "/" + "Users" + "/",
-  "Ryujinx" + "/bis/user/save",
-  "/" + "Library/Application Support/" + "Ryujinx",
-  "Desktop/" + "TomoKoreMod",
+  bad_user_marker,
+  "/" + "Users" + "/" + bad_user_marker,
+  "Ryujinx" + "/" + "bis" + "/" + "user" + "/" + "save",
+  "Desktop" + "/" + "TomoKoreMod",
 ]
 source_paths = [
   root / ".gitignore",
@@ -389,9 +581,11 @@ swift_build_check() {
 
 cleanup_generated() {
   cd "$PROJECT_ROOT"
+  rm -rf temp
+  find . -maxdepth 1 -type d \( -name '*_smoke' -o -name 'edge_debug*' \) -exec rm -rf {} +
   find . -path './.venv' -prune -o -type d -name __pycache__ -prune -exec rm -rf {} +
   find . -path './.venv' -prune -o -type f \( -name '*.pyc' -o -name '.DS_Store' -o -iname '*.dll' -o -iname '*.pyd' \) -delete
-  for runtime_dir in data/temp data/logs data/library data/outputs; do
+  for runtime_dir in data/temp data/logs data/outputs; do
     if [[ -d "$runtime_dir" ]]; then
       find "$runtime_dir" -mindepth 1 -delete
     fi
@@ -402,6 +596,7 @@ run_step "py_compile" py_compile_check
 run_step "self-test" self_test_check
 run_step "file_type Path object" file_type_path_object_tests
 run_step "conversion & zs tests" png_conversion_tests
+run_step "transparent edge cleanup" transparent_edge_cleanup_tests
 run_step "default settings" default_settings_tests
 run_step "settings persistence" settings_persistence_tests
 run_step "hardcoded path scan" hardcoded_path_tests

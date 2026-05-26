@@ -40,6 +40,18 @@ def _metadata_path(item_id: str) -> Path:
     return _library_dir() / f"{item_id}.metadata.json"
 
 
+def _resolve_library_path(value: object) -> Path:
+    path = Path(str(value))
+    return path if path.is_absolute() else _library_dir() / path
+
+
+def _public_item(item: Dict[str, Any]) -> Dict[str, Any]:
+    public = dict(item)
+    if public.get("library_path"):
+        public["library_path"] = str(_resolve_library_path(public["library_path"]))
+    return public
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -87,7 +99,7 @@ def import_to_library(path: Path) -> Dict[str, Any]:
         try:
             data = _read_metadata(meta)
             if data.get("sha256") == sha256:
-                return {"ok": True, "item": data, "message": "Already imported."}
+                return {"ok": True, "item": _public_item(data), "message": "Already imported."}
         except Exception:
             continue
 
@@ -100,8 +112,8 @@ def import_to_library(path: Path) -> Dict[str, Any]:
     size_bytes = library_path.stat().st_size
     item: Dict[str, Any] = {
         "id": item_id,
-        "original_path": str(source),
-        "library_path": str(library_path),
+        "original_path": source.name,
+        "library_path": library_path.name,
         "created_at": _now_iso(),
         "updated_at": _now_iso(),
         "file_type": detected,
@@ -115,14 +127,14 @@ def import_to_library(path: Path) -> Dict[str, Any]:
         "source": "manual_import",
     }
     _write_metadata(item)
-    return {"ok": True, "item": item, "message": "Imported to library."}
+    return {"ok": True, "item": _public_item(item), "message": "Imported to library."}
 
 
 def list_library_items() -> List[Dict[str, Any]]:
     items = []
     for metadata_path in sorted(_library_dir().glob("*.metadata.json")):
         try:
-            items.append(_read_metadata(metadata_path))
+            items.append(_public_item(_read_metadata(metadata_path)))
         except Exception:
             continue
     return items
@@ -134,7 +146,7 @@ def remove_library_item(item_id: str) -> Dict[str, Any]:
         return {"ok": False, "id": item_id, "error": "Library item not found."}
 
     item = _read_metadata(metadata_path)
-    library_path = Path(str(item.get("library_path", "")))
+    library_path = _resolve_library_path(item.get("library_path", ""))
     if library_path.exists():
         library_path.unlink()
     metadata_path.unlink()
@@ -152,7 +164,7 @@ def update_library_item(item_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
         if key in allowed_fields:
             item[key] = value
     _write_metadata(item)
-    return {"ok": True, "item": item, "message": "Library item updated."}
+    return {"ok": True, "item": _public_item(item), "message": "Library item updated."}
 
 
 def library_self_test() -> Dict[str, Any]:

@@ -33,9 +33,9 @@ func detectFileType(_ url: URL) -> FileType {
 }
 
 enum ConversionMode: String, CaseIterable, Identifiable {
-    case textureToPng = "Texture/Canvas to PNG"
-    case imageToRawPair = "Image to Raw Canvas + UgcTex"
-    case imageToCompressedPair = "Image to Compressed Canvas.zs + UgcTex.zs"
+    case textureToPng = "Texture/Canvas to Image"
+    case imageToRawPair = "Image to Uncompressed Texture/Canvas"
+    case imageToCompressedPair = "Image to Compressed Texture/Canvas"
 
     var id: String { rawValue }
 
